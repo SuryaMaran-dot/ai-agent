@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>AI Agent — Streaming Frontend</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+        :root {
+            --bg: #0f1720;
+            --panel: #0b1220;
+            --accent: #60a5fa;
+            --muted: #9aa6b2;
+            --text: #dbeafe;
+            --user: #7dd3fc;
+            --bot: #f6bd9b;
+        }
+
+        * {
+            box-sizing: border-box
+        }
+
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+            font-family: Consolas, monospace;
+            background: linear-gradient(180deg, var(--bg), #07101a);
+            color: var(--text);
+            -webkit-font-smoothing: antialiased
+        }
+
+        header {
+            background: linear-gradient(90deg, rgba(96, 165, 250, 0.12), rgba(96, 165, 250, 0.04));
+            padding: 18px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+            text-align: center
+        }
+
+        header h1 {
+            margin: 0;
+            font-weight: 600;
+            color: var(--text)
+        }
+
+        .container {
+            max-width: 1100px;
+            margin: 22px auto;
+            padding: 0 20px
+        }
+
+        .terminal {
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0.01));
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            border-radius: 10px;
+            padding: 18px;
+            height: 72vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden
+        }
+
+        .output {
+            flex: 1;
+            overflow: auto;
+            padding-right: 8px;
+            font-size: 15px;
+            line-height: 1.5
+        }
+
+        .line {
+            padding: 6px 8px;
+            border-radius: 6px;
+            margin: 6px 0;
+            white-space: pre-wrap
+        }
+
+        .line.user {
+            color: var(--user);
+            background: linear-gradient(90deg, rgba(125, 211, 252, 0.03), transparent)
+        }
+
+        .line.bot {
+            color: var(--bot);
+            background: linear-gradient(90deg, rgba(246, 189, 155, 0.02), transparent)
+        }
+
+        .agent-prefix {
+            font-weight: 700;
+            color: var(--accent);
+            margin-right: 6px
+        }
+
+        .input-row {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            margin-top: 12px;
+            padding-top: 8px;
+            border-top: 1px dashed rgba(255, 255, 255, 0.02)
+        }
+
+        .prompt {
+            color: var(--muted);
+            margin-right: 8px
+        }
+
+        #user-input {
+            flex: 1;
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.03);
+            padding: 10px 12px;
+            border-radius: 8px;
+            color: var(--text);
+            outline: none;
+            font-size: 15px
+        }
+
+        #user-input:focus {
+            box-shadow: 0 6px 18px rgba(96, 165, 250, 0.08);
+            border-color: rgba(96, 165, 250, 0.28)
+        }
+
+        #send-btn {
+            background: linear-gradient(180deg, var(--accent), #3b82f6);
+            color: #021025;
+            border: none;
+            padding: 10px 14px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600
+        }
+
+        #send-btn:disabled {
+            opacity: 0.5;
+            cursor: default
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            border: 2px solid rgba(255, 255, 255, 0.08);
+            border-top-color: var(--accent);
+            animation: spin .9s linear infinite;
+            vertical-align: middle;
+            margin-left: 8px
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg)
+            }
+        }
+
+        .small-muted {
+            color: var(--muted);
+            font-size: 12px;
+            margin-top: 6px
+        }
+
+        @media (max-width:640px) {
+            .terminal {
+                height: 78vh;
+                padding: 12px
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <h1>AI Agent</h1>
+    </header>
+    <main class="container">
+        <section class="terminal" aria-live="polite">
+            <div id="output" class="output"></div>
+
+            <div class="input-row">
+                <span class="prompt">&gt;</span>
+                <input id="user-input" type="text" autocomplete="off" placeholder="Type a command and press Enter..." />
+                <button id="send-btn" aria-label="Send">Send</button>
+            </div>
+            <div class="small-muted">Streaming mode: the reply appears as it is generated.</div>
+        </section>
+    </main>
+
+    <script>
+        // === CONFIG ===
+        // Change this URL if your local API is at a different address/port.
+        const API_URL = "http://127.0.0.1:11434/api/generate";
+
+        // === DOM refs ===
+        const input = document.getElementById('user-input');
+        const output = document.getElementById('output');
+        const sendBtn = document.getElementById('send-btn');
+
+        // Append a user command line
+        function appendUser(cmd) {
+            const el = document.createElement('div');
+            el.className = 'line user';
+            el.textContent = `> ${cmd}`;
+            output.appendChild(el);
+            output.scrollTop = output.scrollHeight;
+        }
+
+        // Append a bot placeholder and return references to update
+        function appendBotPlaceholder() {
+            const el = document.createElement('div');
+            el.className = 'line bot';
+            el.innerHTML = '<span class="agent-prefix">Agent:</span> <span class="bot-text"></span><span class="spinner" title="thinking"></span>';
+            output.appendChild(el);
+            output.scrollTop = output.scrollHeight;
+            return el;
+        }
+
+        // Safely append text to the bot-text span (preserves existing content)
+        function appendToBotText(span, text) {
+            // Append raw text; keep newlines
+            span.textContent += text;
+            output.scrollTop = output.scrollHeight;
+        }
+
+        // Main send function: posts to API and consumes streaming NDJSON
+        async function sendCommand(command) {
+            appendUser(command);
+            input.value = '';
+            input.disabled = true;
+            sendBtn.disabled = true;
+
+            const placeholder = appendBotPlaceholder();
+            const botText = placeholder.querySelector('.bot-text');
+            const spinner = placeholder.querySelector('.spinner');
+
+            // Build payload; adjust fields as your API expects
+            const payload = {
+                model: "llama3",
+                prompt: command
+            };
+
+            try {
+                const res = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!res.ok) {
+                    throw new Error('Network response not ok: ' + res.status);
+                }
+
+                // If the response is a stream, read it progressively
+                if (!res.body) {
+                    // Fallback: non-streaming JSON
+                    const json = await res.json();
+                    const reply = json.reply || json.response || '';
+                    botText.textContent = reply;
+                    spinner.remove();
+                    return;
+                }
+
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder('utf-8');
+                let buffer = '';
+
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+
+                    // Split on newlines (server sends one JSON object per line)
+                    const lines = buffer.split(/\r?\n/);
+                    // Keep the last partial line in buffer
+                    buffer = lines.pop();
+
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        try {
+                            const data = JSON.parse(line);
+                            // If the server uses "response" chunks:
+                            if (data.response !== undefined) {
+                                appendToBotText(botText, data.response);
+                            }
+                            // If the server sends a final "done" flag:
+                            if (data.done) {
+                                spinner.remove();
+                                // Optionally show a small completion marker
+                                const doneMark = document.createElement('span');
+                                doneMark.style.marginLeft = '8px';
+                                doneMark.style.color = 'var(--muted)';
+                                doneMark.textContent = '✓';
+                                placeholder.appendChild(doneMark);
+                            }
+                        } catch (err) {
+                            // ignore JSON parse errors for partial lines
+                            console.warn('JSON parse error for line:', line, err);
+                        }
+                    }
+                }
+
+                // If any leftover buffer contains a final JSON object, try parse it
+                if (buffer.trim()) {
+                    try {
+                        const finalData = JSON.parse(buffer);
+                        if (finalData.response !== undefined) appendToBotText(botText, finalData.response);
+                        if (finalData.done) {
+                            spinner.remove();
+                            const doneMark = document.createElement('span');
+                            doneMark.style.marginLeft = '8px';
+                            doneMark.style.color = 'var(--muted)';
+                            doneMark.textContent = '✓';
+                            placeholder.appendChild(doneMark);
+                        }
+                    } catch (err) {
+                        // not JSON — append as raw text
+                        appendToBotText(botText, buffer);
+                        spinner.remove();
+                    }
+                }
+
+            } catch (err) {
+                spinner.remove();
+                const errSpan = document.createElement('div');
+                errSpan.style.color = 'salmon';
+                errSpan.style.marginTop = '6px';
+                errSpan.textContent = 'Error: ' + (err.message || 'Unable to reach server.');
+                placeholder.appendChild(errSpan);
+            } finally {
+                input.disabled = false;
+                sendBtn.disabled = false;
+                input.focus();
+            }
+        }
+
+        // UI events
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                const cmd = input.value.trim();
+                if (cmd) sendCommand(cmd);
+            }
+        });
+        sendBtn.addEventListener('click', () => {
+            const cmd = input.value.trim();
+            if (cmd) sendCommand(cmd);
+        });
+
+        // Focus input on load
+        window.addEventListener('load', () => input.focus());
+    </script>
+</body>
+
+</html>
